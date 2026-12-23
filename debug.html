@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Amplify debug log</title>
+  <style>
+    body { font-family: Consolas, monospace; margin: 24px; background: #fff; color: #000; }
+    h1 { font-size: 16px; margin: 0 0 6px; }
+    p { font-size: 12px; color: #444; margin: 0 0 12px; max-width: 760px; }
+    button { font: inherit; font-size: 12px; padding: 5px 12px; margin-right: 6px; border: 1px solid #000; background: #fff; cursor: pointer; }
+    button:hover { background: #000; color: #fff; }
+    #status { font-size: 12px; margin-left: 6px; }
+    pre { font-size: 12px; line-height: 1.5; border: 1px solid #000; padding: 12px; margin-top: 14px; white-space: pre-wrap; word-break: break-all; min-height: 120px; }
+  </style>
+</head>
+<body>
+  <h1>Amplify debug log</h1>
+  <p>Records what Amplify does while recording is on: page loads, the volume each frame was told, badge updates and errors. It stays in this browser and lists the sites where Amplify did something. Start recording, repeat the problem, then copy the log.</p>
+  <button id="toggle">Start recording</button>
+  <button id="copy">Copy</button>
+  <button id="clear">Clear</button>
+  <span id="status"></span>
+  <pre id="log"></pre>
+  <script src="debug.js"></script>
+</body>
+</html>

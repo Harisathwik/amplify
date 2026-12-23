@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Amplify",
   "description": "Volume boost up to 600% that works in fullscreen. EQ, night mode, per-site profiles.",
-  "version": "2.2.1",
+  "version": "2.2.3",
   "permissions": [
     "storage",
     "contextMenus",

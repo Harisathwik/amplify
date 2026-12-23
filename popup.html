@@ -312,6 +312,7 @@
       color: var(--fg3);
     }
 
+    .shortcuts a { color: var(--fg3); }
     .kofi-link {
       font-size: 9px;
       color: var(--fg3);
@@ -324,16 +325,19 @@
     .kofi-link:hover { border-color: #ff5e5b; color: #ff5e5b; }
 
     .power {
-      width: 100%; padding: 14px; margin-bottom: 6px;
+      width: 100%; padding: 10px 14px; margin-bottom: 6px;
       border: 2px solid var(--border2); border-radius: 8px;
       background: var(--bg2); color: var(--fg2);
-      font-size: 15px; font-weight: 700; letter-spacing: 1px;
-      cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px;
-      transition: all 0.2s;
+      cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 12px;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
     }
-    .power:hover { border-color: var(--fg); color: var(--fg); }
-    .power.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .power-icon { font-size: 20px; line-height: 1; font-family: "Segoe UI Symbol", system-ui, sans-serif; }
+    .power:hover { border-color: #238636; color: #238636; }
+    .power.on { background: #238636; border-color: #238636; color: #fff; }
+    .power.danger { background: #c62828; border-color: #c62828; color: #fff; }
+    .power-icon { font-size: 22px; line-height: 1; font-family: "Segoe UI Symbol", system-ui, sans-serif; }
+    .power-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; }
+    .power-label { font-size: 15px; font-weight: 700; letter-spacing: 1px; }
+    .power-sub { font-size: 10px; opacity: 0.85; }
     .power-hint { font-size: 10px; color: var(--fg3); text-align: center; margin-bottom: 10px; }
     body:not(.off) .power-hint { display: none; }
     body.off #controls, body.off .header-right { opacity: 0.35; pointer-events: none; }
@@ -351,9 +355,12 @@
     </div>
   </div>
 
-  <button class="power" id="powerBtn">
+  <button class="power" id="powerBtn" aria-pressed="false">
     <span class="power-icon">&#x23FB;</span>
-    <span class="power-label">TURN ON</span>
+    <span class="power-text">
+      <span class="power-label">OFF</span>
+      <span class="power-sub">Click to turn on</span>
+    </span>
   </button>
   <div class="power-hint">Boosts audio on this site. If sound stops, reload the page.</div>
 
@@ -409,7 +416,7 @@
       <kbd>Alt+Shift+Up/Down</kbd> vol<br>
       <kbd>Alt+Shift+M</kbd> mute
       <kbd>Scroll</kbd> slider<br>
-      Audio broke? Reload the page.
+      Audio broke? Reload the page. <a href="#" id="debugLink">Debug log</a>
     </div>
     <a class="kofi-link" href="https://ko-fi.com/rednodestudio" target="_blank">&#9829; Ko-fi</a>
   </div>

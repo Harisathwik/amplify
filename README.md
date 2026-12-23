@@ -17,7 +17,6 @@ Unlike other volume extensions that use `tabCapture` (which breaks fullscreen on
 - Dark/light theme
 - Keyboard shortcuts (Alt+Shift+Up/Down/M)
 - Right-click context menu
-- Ko-fi support link
 
 ## Install
 

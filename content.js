@@ -13,6 +13,15 @@
   let eqActive = false;
   let normalizeEnabled = false;
 
+  // Debug log: off unless turned on from the popup's "Debug log" page.
+  let debug = false;
+  function log(event, data) {
+    if (debug) chrome.runtime.sendMessage({ action: "log", event, data }, () => void chrome.runtime.lastError);
+  }
+  chrome.storage.onChanged.addListener((changes) => {
+    if (changes.debug) debug = !!changes.debug.newValue;
+  });
+
   function getAudioContext() {
     if (!audioCtx || audioCtx.state === "closed") audioCtx = new AudioContext();
     if (audioCtx.state === "suspended") audioCtx.resume();
@@ -35,8 +44,53 @@
     filter.gain.value = cfg.gain || 0;
   }
 
+  // Browsers refuse to start audio processing in a frame the user has not
+  // touched yet, so hooking waits for a click, a key press or audible playback.
+  const GESTURES = ["mousedown", "pointerup", "keydown", "touchend"];
+  const MEDIA_EVENTS = ["play", "playing", "volumechange"];
+  const waiting = new WeakSet();
+  let watchingGestures = false;
+
+  function wantsHook() {
+    return currentGain !== 1.0 || normalizeEnabled || eqActive;
+  }
+
+  function canStartAudio(el) {
+    const activation = navigator.userActivation;
+    if (!activation || activation.hasBeenActive) return true;
+    return !el.paused && !el.muted;
+  }
+
+  function onGesture() {
+    if (!navigator.userActivation.hasBeenActive) return;
+    GESTURES.forEach((type) => window.removeEventListener(type, onGesture, true));
+    watchingGestures = false;
+    if (wantsHook()) hookAll();
+  }
+
+  function hookWhenAllowed(el) {
+    if (!watchingGestures) {
+      watchingGestures = true;
+      GESTURES.forEach((type) => window.addEventListener(type, onGesture, true));
+    }
+    if (waiting.has(el)) return;
+    waiting.add(el);
+    log("hook-waiting", { tag: el.tagName });
+    const retry = () => {
+      if (!canStartAudio(el)) return;
+      MEDIA_EVENTS.forEach((type) => el.removeEventListener(type, retry));
+      waiting.delete(el);
+      if (wantsHook()) boostElement(el);
+    };
+    MEDIA_EVENTS.forEach((type) => el.addEventListener(type, retry));
+  }
+
   function boostElement(el) {
     if (boostedElements.has(el)) return boostedElements.get(el);
+    if (!canStartAudio(el)) {
+      hookWhenAllowed(el);
+      return null;
+    }
     try {
       const ctx = getAudioContext();
       const source = ctx.createMediaElementSource(el);
@@ -64,8 +118,14 @@
       analyser.connect(ctx.destination);
       const state = { source, gainNode, biquad1, biquad2, compressor, analyser };
       boostedElements.set(el, state);
+      // A context made before the first click starts suspended; wake it on play.
+      el.addEventListener("play", () => log("play", { audio: getAudioContext().state }));
+      log("hooked", { tag: el.tagName, audio: ctx.state, gain: currentGain });
       return state;
-    } catch { return null; }
+    } catch (e) {
+      log("hook-failed", { tag: el.tagName, error: `${e.name}: ${e.message}` });
+      return null;
+    }
   }
 
   function hookAll() {
@@ -127,7 +187,36 @@
     return data;
   }
 
+  // A frame that loads after the page (an embedded player) has missed every
+  // earlier message, so it asks for the tab's state once it has a player.
+  const videos = document.getElementsByTagName("video");
+  const audios = document.getElementsByTagName("audio");
+  let asked = false;
+  let changedWhileAsking = false;
+
+  function askTabState() {
+    asked = true;
+    changedWhileAsking = false;
+    log("ask");
+    chrome.runtime.sendMessage({ action: "getTabState" }, (resp) => {
+      if (chrome.runtime.lastError || !resp) {
+        log("ask-failed", { error: chrome.runtime.lastError && chrome.runtime.lastError.message });
+        return;
+      }
+      if (changedWhileAsking) { askTabState(); return; }
+      log("state", { volume: resp.volume, muted: resp.muted, eq: resp.eqPreset, normalize: resp.normalize });
+      if (Array.isArray(resp.eq)) setEQ(resp.eq);
+      setNormalize(!!resp.normalize);
+      setVolume(resp.muted ? 0 : resp.volume / 100);
+    });
+  }
+
+  function askOnceThereIsMedia() {
+    if (!asked && (videos.length > 0 || audios.length > 0)) askTabState();
+  }
+
   const observer = new MutationObserver(() => {
+    askOnceThereIsMedia();
     if (currentGain !== 1.0 || normalizeEnabled || eqActive) {
       hookAll();
     }
@@ -137,6 +226,10 @@
   });
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.action === "setVolume" || msg.action === "setEQ" || msg.action === "setNormalize") {
+      changedWhileAsking = true;
+      log("push", { action: msg.action, value: msg.action === "setEQ" ? undefined : msg.value ?? msg.enabled });
+    }
     if (msg.action === "setVolume") {
       setVolume(msg.value / 100);
       sendResponse({ ok: true });
@@ -174,5 +267,11 @@
         mediaCount: document.querySelectorAll("video, audio").length
       });
     }
+  });
+
+  // Read the debug switch first so the first "ask" is recorded too.
+  chrome.storage.local.get({ debug: false }, (d) => {
+    debug = !chrome.runtime.lastError && !!(d && d.debug);
+    askOnceThereIsMedia();
   });
 })();

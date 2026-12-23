@@ -14,6 +14,28 @@ const EQ_PRESETS = {
   ]
 };
 
+// Debug log: off by default, kept in this browser only, shown on debug.html.
+const LOG_MAX = 400;
+let debugOn = false;
+let logBuf = [];
+let logReady;
+function initLog() {
+  logReady ??= chrome.storage.local.get({ debug: false, debugLog: [] }).then((d) => {
+    debugOn = d.debug;
+    logBuf = d.debugLog;
+  });
+  return logReady;
+}
+async function log(src, event, data) {
+  try {
+    await initLog();
+    if (!debugOn) return;
+    logBuf.push({ t: Date.now(), src, event, ...data });
+    if (logBuf.length > LOG_MAX) logBuf.splice(0, logBuf.length - LOG_MAX);
+    await chrome.storage.local.set({ debugLog: logBuf });
+  } catch {}
+}
+
 async function getTabVolume(tabId) {
   const key = `tab:${tabId}`;
   const data = await chrome.storage.local.get({ [key]: DEFAULT_VOLUME });
@@ -23,6 +45,7 @@ async function getTabVolume(tabId) {
 async function setTabVolume(tabId, percent) {
   const key = `tab:${tabId}`;
   await chrome.storage.local.set({ [key]: percent });
+  log("bg", "set", { tab: tabId, volume: percent });
   updateBadge(tabId, percent);
   try {
     await chrome.tabs.sendMessage(tabId, { action: "setVolume", value: percent });
@@ -98,6 +121,7 @@ async function deleteSiteProfile(hostname) {
 }
 
 function updateBadge(tabId, percent, muted = false) {
+  log("bg", "badge", { tab: tabId, volume: percent, muted });
   if (muted) {
     chrome.action.setBadgeText({ text: "M", tabId });
     chrome.action.setBadgeBackgroundColor({ color: "#cc3333", tabId });
@@ -171,6 +195,24 @@ chrome.commands.onCommand.addListener(async (command) => {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tabId = msg.tabId || (sender.tab && sender.tab.id);
 
+  if (msg.action === "log") {
+    let host = "";
+    try { host = new URL(sender.url).hostname; } catch {}
+    log(`frame${sender.frameId ?? ""}`, msg.event, { tab: tabId, host, ...msg.data });
+    return;
+  }
+
+  if (msg.action === "setDebug" || msg.action === "clearLog") {
+    (async () => {
+      await initLog();
+      if (msg.action === "setDebug") debugOn = !!msg.on;
+      else logBuf = [];
+      await chrome.storage.local.set({ debug: debugOn, debugLog: logBuf });
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
   if (msg.action === "getTabState") {
     (async () => {
       const volume = await getTabVolume(tabId);
@@ -178,6 +220,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const eqPreset = await getTabEQ(tabId);
       const eq = EQ_PRESETS[eqPreset] || EQ_PRESETS.default;
       const normalize = await getTabNormalize(tabId);
+      log("bg", "asked", { tab: tabId, frame: sender.frameId, volume, muted, eq: eqPreset, normalize });
       sendResponse({ volume, muted, eq, eqPreset, normalize });
     })();
     return true;
@@ -265,31 +308,55 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   chrome.storage.local.remove([
-    `tab:${tabId}`, `mute:${tabId}`, `eq:${tabId}`, `norm:${tabId}`
+    `tab:${tabId}`, `mute:${tabId}`, `eq:${tabId}`, `norm:${tabId}`, `host:${tabId}`
   ]);
 });
 
-chrome.tabs.onActivated.addListener(async (activeInfo) => {
-  const vol = await getTabVolume(activeInfo.tabId);
-  const muted = await getTabMuted(activeInfo.tabId);
-  updateBadge(activeInfo.tabId, vol, muted);
-});
+async function refreshBadge(tabId) {
+  updateBadge(tabId, await getTabVolume(tabId), await getTabMuted(tabId));
+}
 
+chrome.tabs.onActivated.addListener((activeInfo) => refreshBadge(activeInfo.tabId));
+
+
+// Tab state belongs to one tab on one site. Frames ask for it when they load
+// (getTabState), so it is set as soon as the tab starts loading a new site.
+async function onNavigate(tabId, url) {
+  let hostname;
+  try { hostname = new URL(url).hostname; } catch { return; }
+  const hostKey = `host:${tabId}`;
+  const data = await chrome.storage.local.get({ allowedSites: [], [hostKey]: null });
+  if (data[hostKey] === hostname) { // same site (reload, next page): keep what the user set
+    log("bg", "nav", { tab: tabId, host: hostname, result: "same-site" });
+    return;
+  }
+  const profile = data.allowedSites.includes(hostname) ? await getSiteProfile(hostname) : null;
+  const volume = profile ? profile.volume : DEFAULT_VOLUME;
+  const eqPreset = (profile && profile.eq) || "default";
+  const normalize = !!(profile && profile.normalize);
+  await chrome.storage.local.set({
+    [hostKey]: hostname, [`tab:${tabId}`]: volume, [`mute:${tabId}`]: false,
+    [`eq:${tabId}`]: eqPreset, [`norm:${tabId}`]: normalize
+  });
+  log("bg", "nav", { tab: tabId, host: hostname, result: profile ? "saved-profile" : "defaults", volume, eq: eqPreset, normalize });
+  // Frames that survive the navigation (single-page apps) will not ask again.
+  const send = (msg) => chrome.tabs.sendMessage(tabId, msg).catch(() => {});
+  send({ action: "setVolume", value: volume });
+  send({ action: "setEQ", eq: EQ_PRESETS[eqPreset] || EQ_PRESETS.default });
+  send({ action: "setNormalize", enabled: normalize });
+}
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status !== "complete" || !tab.url) return;
-  try {
-    const url = new URL(tab.url);
-    const hostname = url.hostname;
-    const data = await chrome.storage.local.get({ allowedSites: [] });
-    if (!data.allowedSites.includes(hostname)) return;
-    const profile = await getSiteProfile(hostname);
-    if (profile) {
-      await setTabVolume(tabId, profile.volume);
-      if (profile.eq) await setTabEQ(tabId, profile.eq);
-      if (profile.normalize !== undefined) await setTabNormalize(tabId, profile.normalize);
-    }
-  } catch {}
+  if (changeInfo.url) await onNavigate(tabId, changeInfo.url);
+  else if (changeInfo.status === "loading" && tab.url) await onNavigate(tabId, tab.url);
+  // The browser clears a tab's badge every time the tab loads a page, so draw it again.
+  if (changeInfo.url || changeInfo.status) await refreshBadge(tabId);
+});
+
+// Tab ids are reused after a browser restart, so state from the last session must go.
+chrome.runtime.onStartup.addListener(async () => {
+  const all = await chrome.storage.local.get(null);
+  await chrome.storage.local.remove(Object.keys(all).filter(k => /^(tab|mute|eq|norm|host):/.test(k)));
 });
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {

@@ -99,11 +99,26 @@ function updateSiteUI(saved, hostname) {
 const powerBtn = document.getElementById("powerBtn");
 const powerLabel = powerBtn.querySelector(".power-label");
 
+const powerSub = powerBtn.querySelector(".power-sub");
+// Red "turn off" state shows only after the pointer re-enters the button,
+// so the click that turned it on leaves it green instead of flipping to red.
+let powerHover = false;
+
+function renderPower() {
+  const on = siteAllowed;
+  const leaving = on && powerHover;
+  powerBtn.classList.toggle("on", on && !leaving);
+  powerBtn.classList.toggle("danger", leaving);
+  powerBtn.setAttribute("aria-pressed", String(on));
+  powerLabel.textContent = !on ? "OFF" : leaving ? "TURN OFF" : "ON";
+  powerSub.textContent = !on ? "Click to turn on" : leaving ? "Back to normal volume" : "Boosting this site";
+}
+
 function setPowerUI(on) {
   siteAllowed = on;
   document.body.classList.toggle("off", !on);
-  powerBtn.classList.toggle("on", on);
-  powerLabel.textContent = on ? "ON" : "TURN ON";
+  powerHover = false;
+  renderPower();
 }
 
 function setPower(on) {
@@ -315,6 +330,12 @@ clearSiteBtn.addEventListener("click", clearSiteProfile);
 themeBtn.addEventListener("click", toggleTheme);
 muteBtn.addEventListener("click", toggleMute);
 powerBtn.addEventListener("click", () => setPower(!siteAllowed));
+document.getElementById("debugLink").addEventListener("click", (e) => {
+  e.preventDefault();
+  chrome.tabs.create({ url: chrome.runtime.getURL("debug.html") });
+});
+powerBtn.addEventListener("mouseenter", () => { powerHover = true; renderPower(); });
+powerBtn.addEventListener("mouseleave", () => { powerHover = false; renderPower(); });
 
 resetBtn.addEventListener("click", () => {
   applyEQ("default");
